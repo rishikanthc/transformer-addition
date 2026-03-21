@@ -42,7 +42,7 @@ class MHSA(nn.Module):
         self.attn_dropout = nn.Dropout(self.dropout)
         self.out_dropout = nn.Dropout(self.dropout)
 
-        mask = torch.tril(config.max_seq_len, config.max_seq_len).bool()
+        mask = torch.tril(torch.ones(config.max_seq_len, config.max_seq_len)).bool()
         self.register_buffer("causal_mask", mask, False)
 
     def forward(self, x: torch.Tensor):
@@ -59,7 +59,7 @@ class MHSA(nn.Module):
         attn_scores = einsum(q, k, "b h t_q d, b h t_k d -> b h t_q t_k")
         attn_scores = attn_scores / math.sqrt(self.head_dim)
 
-        mask = self.causal_mask
+        mask = self.causal_mask[:t, :t]
         scores = attn_scores.masked_fill(~mask, float("-inf"))  # ty:ignore[unsupported-operator]
 
         attn_probs = F.softmax(scores, dim=-1)
@@ -99,14 +99,8 @@ class TransformerBlock(nn.Module):
         self.ffn = FFN(config)
 
     def forward(self, x: torch.Tensor):
-        out = self.ln1(x)
-        out = self.attn(out)
-        out = x + out
-
-        out = self.ln2(out)
-        out = self.ffn(out)
-        out = x + out
-
+        out = x + self.attn(self.ln1(x))
+        out = out + self.ffn(self.ln2(out))
         return out
 
 
@@ -133,9 +127,10 @@ class TinyTransformer(nn.Module):
         tok = self.token_embed(x)
         pos = torch.arange(t, device=x.device)
         pos = self.pos_embed(pos)
-        pos = rearrange(pos, "b t -> 1 b t")
+        pos = rearrange(pos, "t d -> 1 t d")
 
         out = tok + pos
+        out = self.dropout(out)
 
         for block in self.blocks:
             out = block(out)

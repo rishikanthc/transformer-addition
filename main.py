@@ -1,11 +1,13 @@
-from einops import rearrange
 import random
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 from torch.utils.data import DataLoader, Dataset, random_split
+
+from models import TinyTransformer, TransfomerConfig
 
 
 def reverse_padded(x: int, width: int):
@@ -87,7 +89,9 @@ def masked_cross_entropy(
     b, t, v = logits.shape
 
     token_loss = F.cross_entropy(
-        rearrange(logits, "b t v -> (b t) v"), rearrange(targets, "b t -> (b t)")
+        rearrange(logits, "b t v -> (b t) v"),
+        rearrange(targets, "b t -> (b t)"),
+        reduction="none",
     ).reshape(b, t)
 
     masked_loss = token_loss * mask
@@ -130,6 +134,46 @@ def exact_match_accuracy(
     return seq_correct.mean().item()
 
 
+def run_epoch(
+    model: TinyTransformer,
+    dataloader: DataLoader,
+    device: torch.device,
+    optimizer: torch.optim.Optimizer | None = None,
+) -> Tuple[float, float, float]:
+    is_training = optimizer is not None
+    model.train(is_training)
+
+    total_loss = 0.0
+    total_token_acc = 0.0
+    total_exact_acc = 0.0
+    num_batches = 0
+
+    for x, y, loss_mask in dataloader:
+        x = x.to(device)
+        y = y.to(device)
+        loss_mask = loss_mask.to(device)
+
+        logits = model(x)
+        loss = masked_cross_entropy(logits, y, loss_mask)
+
+        if optimizer is not None:
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+        total_loss += loss.item()
+        total_token_acc += masked_token_accuracy(logits, y, loss_mask)
+        total_exact_acc += exact_match_accuracy(logits, y, loss_mask)
+        num_batches += 1
+
+    num_batches = max(num_batches, 1)
+    return (
+        total_loss / num_batches,
+        total_token_acc / num_batches,
+        total_exact_acc / num_batches,
+    )
+
+
 if __name__ == "__main__":
     examples = generate_examples(2)
     tokenizer = CharTokenizer()
@@ -147,3 +191,31 @@ if __name__ == "__main__":
 
     train_dl = DataLoader(train_ds, 128, True)
     val_dl = DataLoader(val_ds, 128, False)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    config = TransfomerConfig(
+        vocab_size=tokenizer.vocab_size,
+        max_seq_len=ds.seq_len - 1,
+    )
+    model = TinyTransformer(config).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
+
+    epochs = 100
+    for epoch in range(1, epochs + 1):
+        train_loss, train_token_acc, train_exact_acc = run_epoch(
+            model, train_dl, device, optimizer
+        )
+
+        with torch.no_grad():
+            val_loss, val_token_acc, val_exact_acc = run_epoch(model, val_dl, device)
+
+        print(
+            f"epoch {epoch:02d} | "
+            f"train loss {train_loss:.4f} | "
+            f"train token acc {train_token_acc:.4f} | "
+            f"train exact acc {train_exact_acc:.4f} | "
+            f"val loss {val_loss:.4f} | "
+            f"val token acc {val_token_acc:.4f} | "
+            f"val exact acc {val_exact_acc:.4f}"
+        )
