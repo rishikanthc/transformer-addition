@@ -12,10 +12,10 @@ from einops import einsum, rearrange
 class TransfomerConfig:
     vocab_size: int
     max_seq_len: int
-    d_model: int = 64
+    d_model: int = 32
     n_heads: int = 2
-    n_layers: int = 2
-    d_ff: int = 128
+    n_layers: int = 1
+    d_ff: int = 64
     dropout: float = 0.1
 
     @property

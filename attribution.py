@@ -180,7 +180,7 @@ def setup_style() -> None:
     plt.rcParams.update(
         {
             "figure.dpi": 140,
-            "figure.facecolor": "#f7f5ef",
+            "figure.facecolor": "white",
             "axes.facecolor": "white",
             "axes.spines.top": False,
             "axes.spines.right": False,
@@ -198,35 +198,8 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
 
     n_steps = 3
     fig, axes = plt.subplots(2, n_steps, figsize=(4.6 * n_steps, 7.4), squeeze=False)
-    fig.patch.set_facecolor("#f7f5ef")
+    fig.patch.set_facecolor("white")
     fig.suptitle("Integrated Gradients Rollout", y=0.985, fontsize=15, color="#222222")
-
-    header_y = 0.94
-    for idx, (label, result) in enumerate(results):
-        example = result["example"]
-        prompt_text = result["prompt_text"]
-        predicted_normal = result["predicted_normal"]
-        target_answer_reversed = result["target_answer_reversed"]
-        pred_answer_reversed = result["pred_answer_reversed"]
-        assert isinstance(example, str)
-        assert isinstance(prompt_text, str)
-        assert isinstance(predicted_normal, str)
-        assert isinstance(target_answer_reversed, str)
-        assert isinstance(pred_answer_reversed, str)
-
-        fig.text(
-            0.02,
-            header_y - idx * 0.05,
-            (
-                f"{label.replace('_', ' ')} | prompt {prompt_text} | "
-                f"predicted {predicted_normal} | reversed {pred_answer_reversed} | "
-                f"target {target_answer_reversed}"
-            ),
-            fontsize=10,
-            color="#333333",
-            ha="left",
-            va="top",
-        )
 
     for row_idx, (label, result) in enumerate(results):
         steps = result["steps"]
@@ -259,14 +232,14 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
                 for tick, color in zip(ax.get_xticklabels(), context_colors, strict=True):
                     tick.set_color(color)
 
-                for bar, raw_value in zip(bars, attribution, strict=True):
+                for bar, display_value in zip(bars, display_values, strict=True):
                     height = bar.get_height()
                     y = height + (0.03 if height >= 0 else -0.03)
                     va = "bottom" if height >= 0 else "top"
                     ax.text(
                         bar.get_x() + bar.get_width() / 2,
                         y,
-                        f"{raw_value:.2f}",
+                        f"{display_value:.2f}",
                         ha="center",
                         va=va,
                         fontsize=8,
@@ -277,7 +250,7 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
                 ax.set_xticks([])
 
             if row_idx == 0:
-                ax.set_title(f"step {step_idx + 1}", fontsize=12, color="#2a2a2a", pad=10)
+                ax.set_title(f"step {step_idx + 1}", fontsize=12, color="#2a2a2a", pad=16)
 
             ax.set_ylim(-1.15, 1.15)
             ax.set_yticks([-1.0, -0.71, 0.0, 0.71, 1.0])
@@ -290,7 +263,7 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
             else:
                 ax.set_ylabel("")
 
-    fig.subplots_adjust(top=0.82, bottom=0.16, left=0.07, right=0.98, wspace=0.28, hspace=0.36)
+    fig.subplots_adjust(top=0.84, bottom=0.16, left=0.07, right=0.98, wspace=0.28, hspace=0.42)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
