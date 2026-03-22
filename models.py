@@ -1,5 +1,6 @@
 import math
 from dataclasses import dataclass
+from typing import List
 
 import torch
 import torch.nn as nn
@@ -45,7 +46,9 @@ class MHSA(nn.Module):
         mask = torch.tril(torch.ones(config.max_seq_len, config.max_seq_len)).bool()
         self.register_buffer("causal_mask", mask, False)
 
-    def forward(self, x: torch.Tensor):
+    def forward(
+        self, x: torch.Tensor, return_attention: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         b, t, d = x.shape
 
         q = self.q_proj(x)
@@ -71,6 +74,8 @@ class MHSA(nn.Module):
         out = self.out_proj(out)
         out = self.out_dropout(out)
 
+        if return_attention:
+            return out, attn_probs
         return out
 
 
@@ -98,9 +103,21 @@ class TransformerBlock(nn.Module):
         self.attn = MHSA(config)
         self.ffn = FFN(config)
 
-    def forward(self, x: torch.Tensor):
-        out = x + self.attn(self.ln1(x))
+    def forward(
+        self, x: torch.Tensor, return_attention: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        attn_out = self.attn(self.ln1(x), return_attention=return_attention)
+        if return_attention:
+            attn_values, attn_map = attn_out
+        else:
+            attn_values = attn_out
+            attn_map = None
+
+        out = x + attn_values
         out = out + self.ffn(self.ln2(out))
+        if return_attention:
+            assert attn_map is not None
+            return out, attn_map
         return out
 
 
@@ -122,7 +139,9 @@ class TinyTransformer(nn.Module):
         self.final_ln = nn.LayerNorm(config.d_model)
         self.head = nn.Linear(config.d_model, config.vocab_size, False)
 
-    def forward(self, x: torch.Tensor):
+    def forward(
+        self, x: torch.Tensor, return_attention: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, List[torch.Tensor]]:
         b, t = x.shape
         tok = self.token_embed(x)
         pos = torch.arange(t, device=x.device)
@@ -132,10 +151,18 @@ class TinyTransformer(nn.Module):
         out = tok + pos
         out = self.dropout(out)
 
+        attention_maps: List[torch.Tensor] = []
         for block in self.blocks:
-            out = block(out)
+            block_out = block(out, return_attention=return_attention)
+            if return_attention:
+                out, attn_map = block_out
+                attention_maps.append(attn_map)
+            else:
+                out = block_out
 
         out = self.final_ln(out)
         out = self.head(out)
 
+        if return_attention:
+            return out, attention_maps
         return out

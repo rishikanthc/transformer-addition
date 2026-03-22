@@ -1,5 +1,5 @@
 import random
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -139,7 +139,6 @@ def exact_match_accuracy(
 def evaluate(
     model: TinyTransformer,
     dataloader: DataLoader,
-    device: torch.device,
 ) -> Tuple[float, float, float]:
     model.eval()
 
@@ -150,10 +149,6 @@ def evaluate(
 
     with torch.no_grad():
         for x, y, loss_mask in dataloader:
-            x = x.to(device)
-            y = y.to(device)
-            loss_mask = loss_mask.to(device)
-
             logits = model(x)
             loss = masked_cross_entropy(logits, y, loss_mask)
 
@@ -175,7 +170,6 @@ def collect_test_errors(
     model: TinyTransformer,
     dataset: Dataset,
     tokenizer: CharTokenizer,
-    device: torch.device,
     max_examples: int = 10,
 ) -> Tuple[int, List[Tuple[str, str]]]:
     model.eval()
@@ -184,9 +178,9 @@ def collect_test_errors(
 
     for idx in range(len(dataset)):
         x, y, loss_mask = dataset[idx]
-        x = x.unsqueeze(0).to(device)
-        y = y.unsqueeze(0).to(device)
-        loss_mask = loss_mask.unsqueeze(0).to(device)
+        x = x.unsqueeze(0)
+        y = y.unsqueeze(0)
+        loss_mask = loss_mask.unsqueeze(0)
 
         logits = model(x)
         preds = logits.argmax(dim=-1)
@@ -229,11 +223,10 @@ if __name__ == "__main__":
         generator=torch.Generator().manual_seed(0),
     )
 
-    train_dl = DataLoader(train_ds, 128, True)
-    val_dl = DataLoader(val_ds, 128, False)
-    test_dl = DataLoader(test_ds, 128, False)
+    train_dl = DataLoader(train_ds, 256, True)
+    val_dl = DataLoader(val_ds, 256, False)
+    test_dl = DataLoader(test_ds, 256, False)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     metrics_path = Path("plots") / "metrics.csv"
     logger = CSVMetricLogger(metrics_path)
 
@@ -241,10 +234,10 @@ if __name__ == "__main__":
         vocab_size=tokenizer.vocab_size,
         max_seq_len=ds.seq_len - 1,
     )
-    model = TinyTransformer(config).to(device)
+    model = TinyTransformer(config)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
 
-    epochs = 100
+    epochs = 150
     global_step = 0
 
     for epoch in range(1, epochs + 1):
@@ -255,10 +248,6 @@ if __name__ == "__main__":
         train_batches = 0
 
         for x, y, loss_mask in train_dl:
-            x = x.to(device)
-            y = y.to(device)
-            loss_mask = loss_mask.to(device)
-
             logits = model(x)
             loss = masked_cross_entropy(logits, y, loss_mask)
 
@@ -287,7 +276,7 @@ if __name__ == "__main__":
         train_loss = train_loss_sum / train_batches
         train_token_acc = train_token_acc_sum / train_batches
         train_exact_acc = train_exact_acc_sum / train_batches
-        val_loss, val_token_acc, val_exact_acc = evaluate(model, val_dl, device)
+        val_loss, val_token_acc, val_exact_acc = evaluate(model, val_dl)
 
         logger.log(
             step=global_step,
@@ -307,7 +296,7 @@ if __name__ == "__main__":
             f"val exact acc {val_exact_acc:.4f}"
         )
 
-    test_loss, test_token_acc, test_exact_acc = evaluate(model, test_dl, device)
+    test_loss, test_token_acc, test_exact_acc = evaluate(model, test_dl)
     logger.log(
         step=global_step,
         epoch=epochs,
@@ -322,7 +311,7 @@ if __name__ == "__main__":
         f"token acc {test_token_acc:.4f} | "
         f"exact acc {test_exact_acc:.4f}"
     )
-    wrong_count, wrong_examples = collect_test_errors(model, test_ds, tokenizer, device)
+    wrong_count, wrong_examples = collect_test_errors(model, test_ds, tokenizer)
     print(f"wrong test samples: {wrong_count}")
     for i, (input_text, target_text, pred_text) in enumerate(wrong_examples, start=1):
         print(
@@ -331,6 +320,19 @@ if __name__ == "__main__":
             f"target {target_text} | "
             f"pred {pred_text}"
         )
+
+    checkpoint_path = Path("checkpoints") / "model.pt"
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "config": asdict(config),
+            "tokenizer_chars": tokenizer.chars,
+            "digits": 2,
+        },
+        checkpoint_path,
+    )
+    print(f"saved checkpoint to {checkpoint_path}")
 
     logger.close()
     plot_metrics(metrics_path, "plots")
