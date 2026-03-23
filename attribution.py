@@ -19,7 +19,6 @@ CASES = [
     ("no_carry", 12, 13),
     ("carry", 19, 18),
 ]
-DISPLAY_POWER = 0.5
 
 
 def load_model(checkpoint_path: Path) -> tuple[TinyTransformer, CharTokenizer, int]:
@@ -63,8 +62,22 @@ def predicted_answer_to_normal(a: int, b: int, pred_answer_reversed: str) -> str
     return f"{a}+{b}={c}"
 
 
-def signed_power(values: list[float], power: float = DISPLAY_POWER) -> list[float]:
-    return [(-1 if value < 0 else 1) * (abs(value) ** power) for value in values]
+def resolve_cases(
+    no_carry_a: int | None,
+    no_carry_b: int | None,
+    carry_a: int | None,
+    carry_b: int | None,
+) -> list[tuple[str, int, int]]:
+    resolved_cases: list[tuple[str, int, int]] = []
+    for label, default_a, default_b in CASES:
+        if label == "no_carry":
+            a = default_a if no_carry_a is None else no_carry_a
+            b = default_b if no_carry_b is None else no_carry_b
+        else:
+            a = default_a if carry_a is None else carry_a
+            b = default_b if carry_b is None else carry_b
+        resolved_cases.append((label, a, b))
+    return resolved_cases
 
 
 def forward_from_embeddings(
@@ -223,7 +236,7 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
                 assert isinstance(context_colors, list)
 
                 x = list(range(len(context_text)))
-                display_values = signed_power(attribution_norm)
+                display_values = attribution_norm
                 bar_colors = ["#5b8fc0" if value >= 0 else "#c87d7d" for value in display_values]
                 bars = ax.bar(x, display_values, color=bar_colors, width=0.72, edgecolor="none")
                 ax.set_xticks(x)
@@ -253,7 +266,7 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
                 ax.set_title(f"step {step_idx + 1}", fontsize=12, color="#2a2a2a", pad=16)
 
             ax.set_ylim(-1.15, 1.15)
-            ax.set_yticks([-1.0, -0.71, 0.0, 0.71, 1.0])
+            ax.set_yticks([-1.0, -0.5, 0.0, 0.5, 1.0])
             ax.set_yticklabels(["-1.0", "-0.5", "0.0", "0.5", "1.0"])
             ax.tick_params(axis="x", length=0, pad=4)
             ax.tick_params(axis="y", labelsize=9, colors="#666666")
@@ -272,13 +285,23 @@ def plot_rollouts(results: list[tuple[str, dict[str, object]]], output_path: Pat
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--digits", type=int, default=None)
+    parser.add_argument("--no-carry-a", type=int, default=None)
+    parser.add_argument("--no-carry-b", type=int, default=None)
+    parser.add_argument("--carry-a", type=int, default=None)
+    parser.add_argument("--carry-b", type=int, default=None)
     args = parser.parse_args()
 
     model, tokenizer, checkpoint_digits = load_model(CHECKPOINT_PATH)
     digits = checkpoint_digits if args.digits is None else args.digits
+    cases = resolve_cases(
+        args.no_carry_a,
+        args.no_carry_b,
+        args.carry_a,
+        args.carry_b,
+    )
 
     results: list[tuple[str, dict[str, object]]] = []
-    for label, a, b in CASES:
+    for label, a, b in cases:
         result = build_result(model, tokenizer, a, b, digits)
         results.append((label, result))
 

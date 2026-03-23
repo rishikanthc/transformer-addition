@@ -237,7 +237,7 @@ if __name__ == "__main__":
     model = TinyTransformer(config)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
 
-    epochs = 300
+    epochs = 500
     global_step = 0
 
     for epoch in range(1, epochs + 1):

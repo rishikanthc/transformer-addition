@@ -12,10 +12,10 @@ from einops import einsum, rearrange
 class TransfomerConfig:
     vocab_size: int
     max_seq_len: int
-    d_model: int = 32
+    d_model: int = 64
     n_heads: int = 2
     n_layers: int = 1
-    d_ff: int = 64
+    d_ff: int = 128
     dropout: float = 0.1
 
     @property
@@ -47,7 +47,10 @@ class MHSA(nn.Module):
         self.register_buffer("causal_mask", mask, False)
 
     def forward(
-        self, x: torch.Tensor, return_attention: bool = False
+        self,
+        x: torch.Tensor,
+        return_attention: bool = False,
+        head_mask: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         b, t, d = x.shape
 
@@ -69,6 +72,8 @@ class MHSA(nn.Module):
         attn_probs = self.attn_dropout(attn_probs)
 
         out = einsum(attn_probs, v, "b h t_q t_k, b h t_k d -> b h t_q d")
+        if head_mask is not None:
+            out = out * head_mask.view(1, self.n_heads, 1, 1)
         out = rearrange(out, "b h t d -> b t (h d)")
 
         out = self.out_proj(out)
@@ -104,9 +109,17 @@ class TransformerBlock(nn.Module):
         self.ffn = FFN(config)
 
     def forward(
-        self, x: torch.Tensor, return_attention: bool = False
+        self,
+        x: torch.Tensor,
+        return_attention: bool = False,
+        head_mask: torch.Tensor | None = None,
+        disable_ffn: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
-        attn_out = self.attn(self.ln1(x), return_attention=return_attention)
+        attn_out = self.attn(
+            self.ln1(x),
+            return_attention=return_attention,
+            head_mask=head_mask,
+        )
         if return_attention:
             attn_values, attn_map = attn_out
         else:
@@ -114,7 +127,8 @@ class TransformerBlock(nn.Module):
             attn_map = None
 
         out = x + attn_values
-        out = out + self.ffn(self.ln2(out))
+        if not disable_ffn:
+            out = out + self.ffn(self.ln2(out))
         if return_attention:
             assert attn_map is not None
             return out, attn_map
@@ -140,7 +154,11 @@ class TinyTransformer(nn.Module):
         self.head = nn.Linear(config.d_model, config.vocab_size, False)
 
     def forward(
-        self, x: torch.Tensor, return_attention: bool = False
+        self,
+        x: torch.Tensor,
+        return_attention: bool = False,
+        head_mask_by_layer: list[torch.Tensor | None] | None = None,
+        disable_ffn_by_layer: list[bool] | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, List[torch.Tensor]]:
         b, t = x.shape
         tok = self.token_embed(x)
@@ -152,8 +170,23 @@ class TinyTransformer(nn.Module):
         out = self.dropout(out)
 
         attention_maps: List[torch.Tensor] = []
-        for block in self.blocks:
-            block_out = block(out, return_attention=return_attention)
+        if head_mask_by_layer is None:
+            head_mask_by_layer = [None] * len(self.blocks)
+        if disable_ffn_by_layer is None:
+            disable_ffn_by_layer = [False] * len(self.blocks)
+
+        for block, head_mask, disable_ffn in zip(
+            self.blocks,
+            head_mask_by_layer,
+            disable_ffn_by_layer,
+            strict=True,
+        ):
+            block_out = block(
+                out,
+                return_attention=return_attention,
+                head_mask=head_mask,
+                disable_ffn=disable_ffn,
+            )
             if return_attention:
                 out, attn_map = block_out
                 attention_maps.append(attn_map)
